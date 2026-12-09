@@ -1,14 +1,23 @@
-import { useState } from 'react';
-import { ArrowRight, ArrowLeft, Link2, Trash2, BookOpen, Plus } from 'lucide-react';
-import { THREAD_COLORS, type ThreadLink, type WorkspaceFile } from '../types';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, ArrowLeft, Link2, Trash2, BookOpen, Plus, StickyNote } from 'lucide-react';
+import {
+  PRIORITY_OPTIONS,
+  THREAD_COLORS,
+  type PriorityLevel,
+  type ThreadLink,
+  type WorkspaceFile,
+} from '../types';
 
 interface ConnectionInspectorProps {
   allFiles: WorkspaceFile[];
   selectedFile: WorkspaceFile | null;
+  selectedPriority: PriorityLevel | null;
   selectedThread: ThreadLink | null;
   threads: ThreadLink[];
   onSelectFile: (filePath: string) => void;
   onOpenFile: (filePath: string) => void;
+  onChangePriority: (filePath: string, priority: PriorityLevel | null) => Promise<void>;
+  onParkSelected: (filePath: string) => void;
   onCreateThread: (payload: {
     sourcePath: string;
     targetPath: string;
@@ -33,10 +42,13 @@ function folderOf(filePath: string) {
 export function ConnectionInspector({
   allFiles,
   selectedFile,
+  selectedPriority,
   selectedThread,
   threads,
   onSelectFile,
   onOpenFile,
+  onChangePriority,
+  onParkSelected,
   onCreateThread,
   onUpdateThread,
   onDeleteThread,
@@ -44,6 +56,38 @@ export function ConnectionInspector({
   const [targetPath, setTargetPath] = useState('');
   const [newLabel, setNewLabel] = useState('Terhubung ke');
   const [newColor, setNewColor] = useState<string>(THREAD_COLORS[1].value);
+  const [draftLabel, setDraftLabel] = useState('');
+  const [draftNote, setDraftNote] = useState('');
+  const debounceRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setDraftLabel(selectedThread?.label ?? '');
+    setDraftNote(selectedThread?.note ?? '');
+    return () => {
+      if (debounceRef.current !== null) {
+        window.clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
+    };
+  }, [selectedThread?.id]);
+
+  const scheduleThreadPatch = (threadId: string, patch: Partial<Pick<ThreadLink, 'label' | 'note'>>) => {
+    if (debounceRef.current !== null) {
+      window.clearTimeout(debounceRef.current);
+    }
+    debounceRef.current = window.setTimeout(() => {
+      debounceRef.current = null;
+      void onUpdateThread(threadId, patch);
+    }, 350);
+  };
+
+  const flushThreadPatch = (threadId: string, patch: Partial<Pick<ThreadLink, 'label' | 'note'>>) => {
+    if (debounceRef.current !== null) {
+      window.clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+      void onUpdateThread(threadId, patch);
+    }
+  };
 
   if (selectedThread) {
     return (
@@ -70,8 +114,13 @@ export function ConnectionInspector({
           <label className="field-label">Label Hubungan</label>
           <input
             className="input-sm"
-            value={selectedThread.label}
-            onChange={(e) => void onUpdateThread(selectedThread.id, { label: e.target.value })}
+            value={draftLabel}
+            onChange={(e) => {
+              const val = e.target.value;
+              setDraftLabel(val);
+              scheduleThreadPatch(selectedThread.id, { label: val, note: draftNote });
+            }}
+            onBlur={() => flushThreadPatch(selectedThread.id, { label: draftLabel, note: draftNote })}
           />
 
           <label className="field-label">Warna Benang</label>
@@ -93,8 +142,13 @@ export function ConnectionInspector({
             className="textarea-sm"
             rows={4}
             placeholder="Kenapa kedua materi ini nyambung?"
-            value={selectedThread.note}
-            onChange={(e) => void onUpdateThread(selectedThread.id, { note: e.target.value })}
+            value={draftNote}
+            onChange={(e) => {
+              const val = e.target.value;
+              setDraftNote(val);
+              scheduleThreadPatch(selectedThread.id, { label: draftLabel, note: val });
+            }}
+            onBlur={() => flushThreadPatch(selectedThread.id, { label: draftLabel, note: draftNote })}
           />
 
           <button
@@ -116,9 +170,9 @@ export function ConnectionInspector({
           <Link2 size={16} /> Radar Koneksi
         </div>
         <div className="inspector-empty">
-          <p>Pilih salah satu kartu materi atau benang di kanvas untuk melihat sambungannya.</p>
+          <p>Pilih salah satu node materi atau benang di kanvas untuk melihat sambungannya.</p>
           <p className="muted-tip">
-            Tips: Tarik titik kanan kartu ke titik kiri kartu lain untuk menarik benang penghubung.
+            Tips: Tarik titik kanan node ke titik kiri node lain untuk menarik benang penghubung.
           </p>
         </div>
       </aside>
@@ -150,13 +204,53 @@ export function ConnectionInspector({
       <div className="inspector-section">
         <div className="selected-file-folder">{folderOf(selectedFile.path)}</div>
         <div className="selected-file-name">{selectedFile.name}</div>
-        <button
-          type="button"
-          className="btn-primary-sm full-width"
-          onClick={() => onOpenFile(selectedFile.path)}
-        >
-          <BookOpen size={14} /> Buka / Edit Materi
-        </button>
+        <div className="inspector-btn-row">
+          <button
+            type="button"
+            className="btn-primary-sm flex-1"
+            onClick={() => onOpenFile(selectedFile.path)}
+          >
+            <BookOpen size={14} /> Buka / Edit
+          </button>
+          <button
+            type="button"
+            className="tool-btn"
+            title="Catat pertanyaan/ide tentang materi ini di Daftar Parkir"
+            onClick={() => onParkSelected(selectedFile.path)}
+          >
+            <StickyNote size={14} /> Parkir
+          </button>
+        </div>
+      </div>
+
+      <div className="inspector-section">
+        <div className="section-title">Kategori Prioritas</div>
+        <div className="priority-grid">
+          <button
+            type="button"
+            className={`priority-pill ${selectedPriority === null ? 'is-active' : ''}`}
+            onClick={() => void onChangePriority(selectedFile.path, null)}
+          >
+            Belum
+          </button>
+          {PRIORITY_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              className={`priority-pill ${selectedPriority === opt.value ? 'is-active' : ''}`}
+              style={
+                selectedPriority === opt.value
+                  ? { borderColor: opt.color, color: '#ffffff', backgroundColor: `${opt.color}26` }
+                  : undefined
+              }
+              title={opt.description}
+              onClick={() => void onChangePriority(selectedFile.path, opt.value)}
+            >
+              <span className="priority-dot" style={{ backgroundColor: opt.color }} />
+              {opt.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="inspector-section">

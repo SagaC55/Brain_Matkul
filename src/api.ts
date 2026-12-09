@@ -1,4 +1,4 @@
-import type { ThreadLink, WorkspacePayload } from './types';
+import type { ParkingItem, ParkingTag, PriorityLevel, ThreadLink, WorkspacePayload } from './types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -38,10 +38,10 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  uploadFile: (folderPath: string, filename: string, base64: string) =>
-    request<{ path: string }>('/api/upload', {
+  renameItem: (oldPath: string, newName: string) =>
+    request<{ oldPath: string; newPath: string }>('/api/item/rename', {
       method: 'POST',
-      body: JSON.stringify({ folderPath, filename, base64 }),
+      body: JSON.stringify({ oldPath, newName }),
     }),
 
   getFile: (filePath: string) =>
@@ -86,6 +86,32 @@ export const api = {
 
   deleteThread: (id: string) =>
     request<{ ok: boolean }>(`/api/threads/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  setPriority: (filePath: string, priority: PriorityLevel | null) =>
+    request<{ priorities: Record<string, PriorityLevel> }>('/api/meta/priority', {
+      method: 'PUT',
+      body: JSON.stringify({ filePath, priority }),
+    }),
+
+  createParkingItem: (payload: { text: string; tag: ParkingTag; filePath?: string }) =>
+    request<{ item: ParkingItem }>('/api/parking', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateParkingItem: (
+    id: string,
+    payload: Partial<Pick<ParkingItem, 'text' | 'tag' | 'done'>>
+  ) =>
+    request<{ item: ParkingItem }>(`/api/parking/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteParkingItem: (id: string) =>
+    request<{ ok: boolean }>(`/api/parking/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
 };

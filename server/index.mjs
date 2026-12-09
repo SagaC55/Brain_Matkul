@@ -252,6 +252,8 @@ function emptyMeta() {
     positions: {},
     pinned: {},
     threads: [],
+    priorities: {},
+    parkingLot: [],
   };
 }
 
@@ -369,6 +371,8 @@ async function readMeta(rootDir) {
       positions: parsed.positions || {},
       pinned: parsed.pinned || {},
       threads: Array.isArray(parsed.threads) ? parsed.threads : [],
+      priorities: parsed.priorities && typeof parsed.priorities === 'object' ? parsed.priorities : {},
+      parkingLot: Array.isArray(parsed.parkingLot) ? parsed.parkingLot : [],
     };
   } catch {
     return emptyMeta();
@@ -676,23 +680,6 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (req.method === 'POST' && pathname === '/api/upload') {
-      const body = await readJsonBody(req);
-      const folderPath = normalizeRelPath(body.folderPath || '');
-      const filename = path.basename(String(body.filename || '').trim());
-      if (!filename || !body.base64) {
-        sendJson(res, 400, { error: 'File atau nama file tidak valid.' });
-        return;
-      }
-      const rel = folderPath ? `${folderPath}/${filename}` : filename;
-      const full = resolveInsideRoot(rootDir, rel);
-      await fs.mkdir(path.dirname(full), { recursive: true });
-      const buffer = Buffer.from(String(body.base64), 'base64');
-      await fs.writeFile(full, buffer);
-      sendJson(res, 201, { path: rel });
-      return;
-    }
-
     if (req.method === 'GET' && pathname === '/api/file') {
       const rel = normalizeRelPath(url.searchParams.get('path') || '');
       const full = resolveInsideRoot(rootDir, rel);
@@ -720,6 +707,79 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === 'POST' && pathname === '/api/item/rename') {
+      const body = await readJsonBody(req);
+      const oldPath = normalizeRelPath(body.oldPath || '');
+      const newName = String(body.newName || '').trim();
+      if (!oldPath) {
+        sendJson(res, 400, { error: 'Path lama wajib diisi.' });
+        return;
+      }
+      if (!newName || newName === '.' || newName === '..' || newName.includes('/') || newName.includes('\\')) {
+        sendJson(res, 400, { error: 'Nama baru tidak valid.' });
+        return;
+      }
+
+      const lastSlash = oldPath.lastIndexOf('/');
+      const parent = lastSlash === -1 ? '' : oldPath.slice(0, lastSlash);
+      const newPath = parent ? `${parent}/${newName}` : newName;
+      if (newPath === oldPath) {
+        sendJson(res, 200, { oldPath, newPath });
+        return;
+      }
+
+      const oldFull = resolveInsideRoot(rootDir, oldPath);
+      const newFull = resolveInsideRoot(rootDir, newPath);
+      const isCaseOnlyRename = oldFull.toLowerCase() === newFull.toLowerCase();
+      if (!isCaseOnlyRename && fsSync.existsSync(newFull)) {
+        sendJson(res, 409, { error: 'Nama file atau folder sudah ada.' });
+        return;
+      }
+
+      await fs.rename(oldFull, newFull);
+
+      const meta = await readMeta(rootDir);
+      const isPrefix = (target) => target === oldPath || target.startsWith(`${oldPath}/`);
+      const remapPath = (target) =>
+        isPrefix(target) ? `${newPath}${target.slice(oldPath.length)}` : target;
+
+      meta.threads = meta.threads.map((t) => ({
+        ...t,
+        sourcePath: remapPath(t.sourcePath),
+        targetPath: remapPath(t.targetPath),
+      }));
+
+      const nextPinned = {};
+      for (const [board, list] of Object.entries(meta.pinned)) {
+        nextPinned[remapPath(board)] = list.map(remapPath);
+      }
+      meta.pinned = nextPinned;
+
+      const nextPositions = {};
+      for (const [board, boardMap] of Object.entries(meta.positions)) {
+        const remappedBoard = {};
+        for (const [itemKey, pos] of Object.entries(boardMap || {})) {
+          remappedBoard[remapPath(itemKey)] = pos;
+        }
+        nextPositions[remapPath(board)] = remappedBoard;
+      }
+      meta.positions = nextPositions;
+
+      const nextPriorities = {};
+      for (const [fileKey, level] of Object.entries(meta.priorities)) {
+        nextPriorities[remapPath(fileKey)] = level;
+      }
+      meta.priorities = nextPriorities;
+
+      meta.parkingLot = meta.parkingLot.map((item) =>
+        item.filePath ? { ...item, filePath: remapPath(item.filePath) } : item
+      );
+
+      await writeMeta(rootDir, meta);
+      sendJson(res, 200, { oldPath, newPath });
+      return;
+    }
+
     if (req.method === 'DELETE' && pathname === '/api/item') {
       const rel = normalizeRelPath(url.searchParams.get('path') || '');
       if (!rel) {
@@ -733,8 +793,27 @@ const server = http.createServer(async (req, res) => {
       const isPrefix = (target) => target === rel || target.startsWith(`${rel}/`);
       meta.threads = meta.threads.filter((t) => !isPrefix(t.sourcePath) && !isPrefix(t.targetPath));
       for (const board of Object.keys(meta.pinned)) {
-        meta.pinned[board] = meta.pinned[board].filter((p) => !isPrefix(p));
+        if (isPrefix(board)) {
+          delete meta.pinned[board];
+        } else {
+          meta.pinned[board] = meta.pinned[board].filter((p) => !isPrefix(p));
+        }
       }
+      for (const board of Object.keys(meta.positions)) {
+        if (isPrefix(board)) {
+          delete meta.positions[board];
+        } else {
+          for (const itemKey of Object.keys(meta.positions[board] || {})) {
+            if (isPrefix(itemKey)) delete meta.positions[board][itemKey];
+          }
+        }
+      }
+      for (const fileKey of Object.keys(meta.priorities)) {
+        if (isPrefix(fileKey)) delete meta.priorities[fileKey];
+      }
+      meta.parkingLot = meta.parkingLot.map((item) =>
+        item.filePath && isPrefix(item.filePath) ? { ...item, filePath: undefined } : item
+      );
       await writeMeta(rootDir, meta);
       sendJson(res, 200, { ok: true });
       return;
@@ -822,6 +901,85 @@ const server = http.createServer(async (req, res) => {
       const id = decodeURIComponent(pathname.slice('/api/threads/'.length));
       const meta = await readMeta(rootDir);
       meta.threads = meta.threads.filter((t) => t.id !== id);
+      await writeMeta(rootDir, meta);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (req.method === 'PUT' && pathname === '/api/meta/priority') {
+      const body = await readJsonBody(req);
+      const filePath = normalizeRelPath(body.filePath || '');
+      if (!filePath) {
+        sendJson(res, 400, { error: 'filePath wajib diisi.' });
+        return;
+      }
+      const priority = body.priority;
+      if (priority !== null && priority !== undefined && !['must', 'should', 'nice'].includes(priority)) {
+        sendJson(res, 400, { error: 'Kategori prioritas tidak valid.' });
+        return;
+      }
+      const meta = await readMeta(rootDir);
+      if (!priority) {
+        delete meta.priorities[filePath];
+      } else {
+        meta.priorities[filePath] = priority;
+      }
+      await writeMeta(rootDir, meta);
+      sendJson(res, 200, { priorities: meta.priorities });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/parking') {
+      const body = await readJsonBody(req);
+      const text = String(body.text || '').trim();
+      if (!text) {
+        sendJson(res, 400, { error: 'Catatan parkir wajib diisi.' });
+        return;
+      }
+      const tag = ['konsep', 'penasaran', 'ide'].includes(body.tag) ? body.tag : 'penasaran';
+      const filePath = body.filePath ? normalizeRelPath(String(body.filePath)) : undefined;
+      const meta = await readMeta(rootDir);
+      const item = {
+        id: crypto.randomUUID(),
+        text,
+        tag,
+        ...(filePath ? { filePath } : {}),
+        done: false,
+        createdAt: new Date().toISOString(),
+      };
+      meta.parkingLot.unshift(item);
+      await writeMeta(rootDir, meta);
+      sendJson(res, 201, { item });
+      return;
+    }
+
+    if (req.method === 'PATCH' && pathname.startsWith('/api/parking/')) {
+      const id = decodeURIComponent(pathname.slice('/api/parking/'.length));
+      const body = await readJsonBody(req);
+      const meta = await readMeta(rootDir);
+      const idx = meta.parkingLot.findIndex((p) => p.id === id);
+      if (idx === -1) {
+        sendJson(res, 404, { error: 'Catatan parkir tidak ditemukan.' });
+        return;
+      }
+      const current = meta.parkingLot[idx];
+      meta.parkingLot[idx] = {
+        ...current,
+        ...(body.text !== undefined ? { text: String(body.text).trim() || current.text } : {}),
+        ...(body.tag !== undefined && ['konsep', 'penasaran', 'ide'].includes(body.tag)
+          ? { tag: body.tag }
+          : {}),
+        ...(body.done !== undefined ? { done: Boolean(body.done) } : {}),
+      };
+      await writeMeta(rootDir, meta);
+      sendJson(res, 200, { item: meta.parkingLot[idx] });
+      return;
+    }
+
+    if (req.method === 'DELETE' && pathname.startsWith('/api/parking/')) {
+      const id = decodeURIComponent(pathname.slice('/api/parking/'.length));
+      const meta = await readMeta(rootDir);
+      meta.parkingLot = meta.parkingLot.filter((p) => p.id !== id);
       await writeMeta(rootDir, meta);
       sendJson(res, 200, { ok: true });
       return;

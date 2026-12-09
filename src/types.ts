@@ -29,10 +29,24 @@ export interface ThreadLink {
   createdAt: string;
 }
 
+export type PriorityLevel = 'must' | 'should' | 'nice';
+export type ParkingTag = 'konsep' | 'penasaran' | 'ide';
+
+export interface ParkingItem {
+  id: string;
+  text: string;
+  tag: ParkingTag;
+  filePath?: string;
+  done: boolean;
+  createdAt: string;
+}
+
 export interface WorkspaceMeta {
   positions: Record<string, Record<string, { x: number; y: number }>>;
   pinned: Record<string, string[]>;
   threads: ThreadLink[];
+  priorities: Record<string, PriorityLevel>;
+  parkingLot: ParkingItem[];
 }
 
 export interface WorkspacePayload {
@@ -42,6 +56,46 @@ export interface WorkspacePayload {
   tree: WorkspaceEntry[];
   meta: WorkspaceMeta;
 }
+
+export const PRIORITY_OPTIONS: ReadonlyArray<{
+  value: PriorityLevel;
+  label: string;
+  shortLabel: string;
+  color: string;
+  description: string;
+}> = [
+  {
+    value: 'must',
+    label: 'Must Know',
+    shortLabel: 'Must',
+    color: '#ef4444',
+    description: 'Wajib dikuasai untuk tugas / ujian',
+  },
+  {
+    value: 'should',
+    label: 'Should Know',
+    shortLabel: 'Should',
+    color: '#f59e0b',
+    description: 'Penting dipahami bila ada waktu',
+  },
+  {
+    value: 'nice',
+    label: 'Nice to Know',
+    shortLabel: 'Nice',
+    color: '#38bdf8',
+    description: 'Opsional, bisa disisihkan saat mepet',
+  },
+];
+
+export const PARKING_TAGS: ReadonlyArray<{
+  value: ParkingTag;
+  label: string;
+  color: string;
+}> = [
+  { value: 'konsep', label: 'Konsep Lama', color: '#f59e0b' },
+  { value: 'penasaran', label: 'Rasa Penasaran', color: '#a855f7' },
+  { value: 'ide', label: 'Ide Tambahan', color: '#10b981' },
+];
 
 export const THREAD_COLORS = [
   { name: 'Prasyarat (Merah)', value: '#ef4444', defaultLabel: 'Prasyarat' },
