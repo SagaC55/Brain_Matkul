@@ -15,10 +15,10 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   getWorkspace: () => request<WorkspacePayload>('/api/workspace'),
 
-  setRootDir: (rootDir: string, copyFromCurrent = false) =>
+  setRootDir: (rootDir: string) =>
     request<WorkspacePayload>('/api/workspace/root', {
       method: 'POST',
-      body: JSON.stringify({ rootDir, copyFromCurrent }),
+      body: JSON.stringify({ rootDir }),
     }),
 
   pickFolder: () =>

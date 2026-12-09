@@ -51,8 +51,6 @@ export interface WorkspaceMeta {
 
 export interface WorkspacePayload {
   rootDir: string;
-  isExternal: boolean;
-  recentRoots: string[];
   tree: WorkspaceEntry[];
   meta: WorkspaceMeta;
 }

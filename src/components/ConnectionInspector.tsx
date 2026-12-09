@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, ArrowLeft, Link2, Trash2, BookOpen, Plus, StickyNote } from 'lucide-react';
+import { memo, useEffect, useRef, useState } from 'react';
+import { ArrowRight, ArrowLeft, Trash2, BookOpen, Plus, StickyNote } from 'lucide-react';
 import {
   PRIORITY_OPTIONS,
   THREAD_COLORS,
@@ -39,7 +39,7 @@ function folderOf(filePath: string) {
   return idx === -1 ? 'Root' : filePath.slice(0, idx);
 }
 
-export function ConnectionInspector({
+export const ConnectionInspector = memo(function ConnectionInspector({
   allFiles,
   selectedFile,
   selectedPriority,
@@ -91,11 +91,7 @@ export function ConnectionInspector({
 
   if (selectedThread) {
     return (
-      <aside className="inspector">
-        <div className="inspector-header">
-          <Link2 size={16} /> Detail Benang Penghubung
-        </div>
-
+      <div className="inspector-body">
         <div className="inspector-section">
           <div className="thread-endpoints">
             <button type="button" className="endpoint-chip" onClick={() => onSelectFile(selectedThread.sourcePath)}>
@@ -159,23 +155,20 @@ export function ConnectionInspector({
             <Trash2 size={14} /> Putus Benang Ini
           </button>
         </div>
-      </aside>
+      </div>
     );
   }
 
   if (!selectedFile) {
     return (
-      <aside className="inspector">
-        <div className="inspector-header">
-          <Link2 size={16} /> Radar Koneksi
-        </div>
+      <div className="inspector-body">
         <div className="inspector-empty">
           <p>Pilih salah satu node materi atau benang di kanvas untuk melihat sambungannya.</p>
           <p className="muted-tip">
             Tips: Tarik titik kanan node ke titik kiri node lain untuk menarik benang penghubung.
           </p>
         </div>
-      </aside>
+      </div>
     );
   }
 
@@ -196,11 +189,7 @@ export function ConnectionInspector({
   };
 
   return (
-    <aside className="inspector">
-      <div className="inspector-header">
-        <Link2 size={16} /> Radar Koneksi
-      </div>
-
+    <div className="inspector-body">
       <div className="inspector-section">
         <div className="selected-file-folder">{folderOf(selectedFile.path)}</div>
         <div className="selected-file-name">{selectedFile.name}</div>
@@ -358,6 +347,6 @@ export function ConnectionInspector({
           </button>
         </form>
       </div>
-    </aside>
+    </div>
   );
-}
+});

@@ -91,50 +91,32 @@ async function readWorkspaceConfig() {
     try {
       const raw = await fs.readFile(cfgPath, 'utf8');
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        const recentRoots = Array.isArray(parsed.recentRoots)
-          ? parsed.recentRoots.filter((p) => typeof p === 'string' && p.trim()).map((p) => path.resolve(p))
-          : [];
-        return {
-          rootDir: parsed.rootDir ? path.resolve(parsed.rootDir) : null,
-          recentRoots,
-        };
+      if (parsed?.rootDir) {
+        return path.resolve(parsed.rootDir);
       }
     } catch {
       // Try next config location.
     }
   }
-  return { rootDir: null, recentRoots: [] };
+  return null;
 }
 
-async function writeWorkspaceConfig(rootDir, recentRoots) {
+async function writeWorkspaceConfig(rootDir) {
   await fs.mkdir(USER_CONFIG_DIR, { recursive: true });
-  const deduped = [rootDir, ...recentRoots.filter((p) => p !== rootDir)].slice(0, 8);
-  await fs.writeFile(
-    USER_CONFIG_PATH,
-    JSON.stringify({ rootDir, recentRoots: deduped }, null, 2),
-    'utf8'
-  );
-  return deduped;
+  await fs.writeFile(USER_CONFIG_PATH, JSON.stringify({ rootDir }, null, 2), 'utf8');
 }
 
-async function getWorkspaceContext() {
+async function getRootDir() {
   const cliDir = getCliWorkspaceArg();
   const envDir = process.env.BENANG_WORKSPACE_DIR;
-  const config = await readWorkspaceConfig();
   const overrideDir = cliDir || envDir;
-  const rootDir = overrideDir
-    ? sanitizeUserDirInput(overrideDir)
-    : config.rootDir || DEFAULT_WORKSPACE_DIR;
-
-  return {
-    rootDir,
-    isExternal: !isPathInside(PROJECT_ROOT, rootDir),
-    recentRoots: config.recentRoots,
-  };
+  if (overrideDir) {
+    return sanitizeUserDirInput(overrideDir);
+  }
+  return (await readWorkspaceConfig()) || DEFAULT_WORKSPACE_DIR;
 }
 
-async function setRootDir(rawDir, { copyFromCurrent = false, previousRootDir } = {}) {
+async function setRootDir(rawDir) {
   const resolved = sanitizeUserDirInput(rawDir);
 
   try {
@@ -150,23 +132,8 @@ async function setRootDir(rawDir, { copyFromCurrent = false, previousRootDir } =
     }
   }
 
-  if (copyFromCurrent && previousRootDir && resolved !== path.resolve(previousRootDir)) {
-    if (isPathInside(previousRootDir, resolved)) {
-      throw new Error('Tidak dapat menyalin isi workspace ke subfolder di dalamnya sendiri.');
-    }
-    const targetEntries = await fs.readdir(resolved);
-    if (targetEntries.length === 0) {
-      await fs.cp(previousRootDir, resolved, { recursive: true });
-    }
-  }
-
-  const config = await readWorkspaceConfig();
-  const recentRoots = await writeWorkspaceConfig(resolved, config.recentRoots);
-  return {
-    rootDir: resolved,
-    isExternal: !isPathInside(PROJECT_ROOT, resolved),
-    recentRoots,
-  };
+  await writeWorkspaceConfig(resolved);
+  return resolved;
 }
 
 function resolveInsideRoot(rootDir, relPath = '') {
@@ -409,24 +376,26 @@ async function buildTree(rootDir, currentRel = '', depth = 0, state = { count: 0
     (entry) => !entry.name.startsWith('.') && !IGNORED_NAMES.has(entry.name)
   );
 
-  const resolvedEntries = [];
-  for (const entry of visible) {
-    if (state.count >= MAX_TREE_ENTRIES) break;
-    const rel = currentRel ? `${currentRel}/${entry.name}` : entry.name;
-    const entryFull = path.join(fullPath, entry.name);
-    try {
-      if (entry.isDirectory()) {
-        state.count += 1;
-        resolvedEntries.push({ entry, rel, stats: null, isDir: true });
-      } else {
-        const stats = await fs.stat(entryFull);
-        state.count += 1;
-        resolvedEntries.push({ entry, rel, stats, isDir: stats.isDirectory() });
-      }
-    } catch {
-      // Skip unreadable or broken entries inside external folders.
-    }
-  }
+  const resolvedEntries = (
+    await Promise.all(
+      visible.map(async (entry) => {
+        if (state.count >= MAX_TREE_ENTRIES) return null;
+        const rel = currentRel ? `${currentRel}/${entry.name}` : entry.name;
+        const entryFull = path.join(fullPath, entry.name);
+        try {
+          if (entry.isDirectory()) {
+            state.count += 1;
+            return { entry, rel, stats: null, isDir: true };
+          }
+          const stats = await fs.stat(entryFull);
+          state.count += 1;
+          return { entry, rel, stats, isDir: stats.isDirectory() };
+        } catch {
+          return null;
+        }
+      })
+    )
+  ).filter(Boolean);
 
   resolvedEntries.sort((a, b) => {
     if (a.isDir && !b.isDir) return -1;
@@ -434,17 +403,17 @@ async function buildTree(rootDir, currentRel = '', depth = 0, state = { count: 0
     return a.entry.name.localeCompare(b.entry.name, 'id');
   });
 
-  const nodes = [];
-  for (const item of resolvedEntries) {
-    if (item.isDir) {
-      nodes.push({
-        type: 'folder',
-        name: item.entry.name,
-        path: item.rel,
-        children: await buildTree(rootDir, item.rel, depth + 1, state),
-      });
-    } else {
-      nodes.push({
+  return Promise.all(
+    resolvedEntries.map(async (item) => {
+      if (item.isDir) {
+        return {
+          type: 'folder',
+          name: item.entry.name,
+          path: item.rel,
+          children: await buildTree(rootDir, item.rel, depth + 1, state),
+        };
+      }
+      return {
         type: 'file',
         name: item.entry.name,
         path: item.rel,
@@ -452,10 +421,9 @@ async function buildTree(rootDir, currentRel = '', depth = 0, state = { count: 0
         ext: path.extname(item.entry.name).toLowerCase(),
         size: item.stats?.size ?? 0,
         updatedAt: item.stats ? item.stats.mtime.toISOString() : new Date(0).toISOString(),
-      });
-    }
-  }
-  return nodes;
+      };
+    })
+  );
 }
 
 function sendJson(res, status, data) {
@@ -472,6 +440,24 @@ const sseClients = new Set();
 let activeWatcher = null;
 let watchedRoot = null;
 let watchDebounceTimer = null;
+let cachedTreeRoot = null;
+let cachedTreeData = null;
+
+function invalidateTreeCache() {
+  cachedTreeRoot = null;
+  cachedTreeData = null;
+}
+
+async function getTreeCached(rootDir) {
+  const resolved = path.resolve(rootDir);
+  if (cachedTreeRoot === resolved && cachedTreeData) {
+    return cachedTreeData;
+  }
+  const tree = await buildTree(resolved);
+  cachedTreeRoot = resolved;
+  cachedTreeData = tree;
+  return tree;
+}
 
 function shouldIgnoreWatchedFile(filename) {
   if (!filename) return false;
@@ -517,6 +503,7 @@ function ensureWorkspaceWatcher(rootDir) {
       { recursive: supportsRecursive },
       (_eventType, filename) => {
         if (shouldIgnoreWatchedFile(filename)) return;
+        invalidateTreeCache();
         if (watchDebounceTimer) clearTimeout(watchDebounceTimer);
         watchDebounceTimer = setTimeout(() => {
           broadcastWorkspaceChange('fs');
@@ -565,8 +552,7 @@ const server = http.createServer(async (req, res) => {
   const pathname = url.pathname;
 
   try {
-    let ctx = await getWorkspaceContext();
-    let rootDir = ctx.rootDir;
+    let rootDir = await getRootDir();
     if (rootDir === DEFAULT_WORKSPACE_DIR) {
       await seedDefaultWorkspaceIfNeeded(rootDir);
     } else {
@@ -604,14 +590,8 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/api/workspace') {
       ensureWorkspaceWatcher(rootDir);
-      const [tree, meta] = await Promise.all([buildTree(rootDir), readMeta(rootDir)]);
-      sendJson(res, 200, {
-        rootDir,
-        isExternal: ctx.isExternal,
-        recentRoots: ctx.recentRoots,
-        tree,
-        meta,
-      });
+      const [tree, meta] = await Promise.all([getTreeCached(rootDir), readMeta(rootDir)]);
+      sendJson(res, 200, { rootDir, tree, meta });
       return;
     }
 
@@ -627,21 +607,12 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 400, { error: 'Path folder tidak valid.' });
         return;
       }
-      ctx = await setRootDir(body.rootDir, {
-        copyFromCurrent: Boolean(body.copyFromCurrent),
-        previousRootDir: rootDir,
-      });
-      rootDir = ctx.rootDir;
+      rootDir = await setRootDir(body.rootDir);
+      invalidateTreeCache();
       ensureWorkspaceWatcher(rootDir);
       broadcastWorkspaceChange('root');
-      const [tree, meta] = await Promise.all([buildTree(rootDir), readMeta(rootDir)]);
-      sendJson(res, 200, {
-        rootDir,
-        isExternal: ctx.isExternal,
-        recentRoots: ctx.recentRoots,
-        tree,
-        meta,
-      });
+      const [tree, meta] = await Promise.all([getTreeCached(rootDir), readMeta(rootDir)]);
+      sendJson(res, 200, { rootDir, tree, meta });
       return;
     }
 
@@ -656,6 +627,7 @@ const server = http.createServer(async (req, res) => {
       const rel = parentPath ? `${parentPath}/${name}` : name;
       const full = resolveInsideRoot(rootDir, rel);
       await fs.mkdir(full, { recursive: true });
+      invalidateTreeCache();
       sendJson(res, 201, { path: rel });
       return;
     }
@@ -676,6 +648,7 @@ const server = http.createServer(async (req, res) => {
       const full = resolveInsideRoot(rootDir, rel);
       await fs.mkdir(path.dirname(full), { recursive: true });
       await fs.writeFile(full, String(body.content ?? ''), 'utf8');
+      invalidateTreeCache();
       sendJson(res, 200, { path: rel });
       return;
     }
@@ -776,6 +749,7 @@ const server = http.createServer(async (req, res) => {
       );
 
       await writeMeta(rootDir, meta);
+      invalidateTreeCache();
       sendJson(res, 200, { oldPath, newPath });
       return;
     }
@@ -815,6 +789,7 @@ const server = http.createServer(async (req, res) => {
         item.filePath && isPrefix(item.filePath) ? { ...item, filePath: undefined } : item
       );
       await writeMeta(rootDir, meta);
+      invalidateTreeCache();
       sendJson(res, 200, { ok: true });
       return;
     }
@@ -828,6 +803,7 @@ const server = http.createServer(async (req, res) => {
         ...(body.positions || {}),
       };
       await writeMeta(rootDir, meta);
+      invalidateTreeCache();
       sendJson(res, 200, { ok: true });
       return;
     }
@@ -902,6 +878,7 @@ const server = http.createServer(async (req, res) => {
       const meta = await readMeta(rootDir);
       meta.threads = meta.threads.filter((t) => t.id !== id);
       await writeMeta(rootDir, meta);
+      invalidateTreeCache();
       sendJson(res, 200, { ok: true });
       return;
     }
@@ -981,6 +958,7 @@ const server = http.createServer(async (req, res) => {
       const meta = await readMeta(rootDir);
       meta.parkingLot = meta.parkingLot.filter((p) => p.id !== id);
       await writeMeta(rootDir, meta);
+      invalidateTreeCache();
       sendJson(res, 200, { ok: true });
       return;
     }

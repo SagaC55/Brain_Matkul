@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   Folder,
   FolderOpen,
@@ -64,7 +64,7 @@ function FileIcon({ kind }: { kind: WorkspaceFile['kind'] }) {
   return <File size={14} className="icon-file" />;
 }
 
-export function SidebarTree({
+export const SidebarTree = memo(function SidebarTree({
   rootDir,
   tree,
   activeBoard,
@@ -88,8 +88,8 @@ export function SidebarTree({
   const filteredTree = useMemo(() => filterEntries(tree, searchQuery), [tree, searchQuery]);
   const isSearching = searchQuery.trim().length > 0;
 
-  const toggleExpand = (folderPath: string) => {
-    setExpanded((prev) => ({ ...prev, [folderPath]: prev[folderPath] === false }));
+  const toggleExpand = (folderPath: string, currentlyOpen: boolean) => {
+    setExpanded((prev) => ({ ...prev, [folderPath]: !currentlyOpen }));
   };
 
   const handleNewFolder = async () => {
@@ -129,7 +129,8 @@ export function SidebarTree({
 
   const renderEntry = (entry: WorkspaceEntry, depth: number) => {
     if (entry.type === 'folder') {
-      const isOpen = isSearching || expanded[entry.path] !== false;
+      const defaultOpen = depth === 0;
+      const isOpen = isSearching || (expanded[entry.path] ?? defaultOpen);
       const isBoardActive = activeBoard === entry.path;
 
       return (
@@ -138,7 +139,7 @@ export function SidebarTree({
             className={`tree-row ${isBoardActive ? 'is-active' : ''}`}
             style={{ paddingLeft: `${8 + depth * 14}px` }}
             onClick={() => onSelectBoard(entry.path)}
-            onDoubleClick={() => toggleExpand(entry.path)}
+            onDoubleClick={() => toggleExpand(entry.path, isOpen)}
           >
             <button
               type="button"
@@ -147,7 +148,7 @@ export function SidebarTree({
               aria-label={isOpen ? 'Sembunyikan isi folder' : 'Lihat isi folder'}
               onClick={(e) => {
                 e.stopPropagation();
-                toggleExpand(entry.path);
+                toggleExpand(entry.path, isOpen);
               }}
             >
               {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -323,4 +324,4 @@ export function SidebarTree({
       </div>
     </aside>
   );
-}
+});

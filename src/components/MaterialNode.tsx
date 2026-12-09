@@ -12,7 +12,6 @@ export interface MaterialNodeData extends Record<string, unknown> {
   isPinnedExternal: boolean;
   incomingCount: number;
   outgoingCount: number;
-  onOpen: (filePath: string) => void;
   onUnpin?: (filePath: string) => void;
 }
 
@@ -25,9 +24,9 @@ export const MaterialNode = memo(function MaterialNode({ data, selected }: NodeP
 
   return (
     <div
-      className={`material-orb-node kind-${data.kind} ${
-        data.priority ? `priority-${data.priority}` : ''
-      } ${selected ? 'is-selected' : ''} ${data.isPinnedExternal ? 'is-pinned' : ''}`}
+      className={`material-orb-node kind-${data.kind} ${selected ? 'is-selected' : ''} ${
+        data.isPinnedExternal ? 'is-pinned' : ''
+      }`}
       title={`${data.name}\nFolder: ${data.folderLabel || 'Root'}${
         priorityInfo ? `\nPrioritas: ${priorityInfo.label}` : ''
       }\nBenang: ← ${data.incomingCount} · ${data.outgoingCount} →\nKlik dua kali untuk membuka`}
